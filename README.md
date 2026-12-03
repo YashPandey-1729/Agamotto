@@ -215,3 +215,11 @@ Run the benchmark from the project root with the trained checkpoint, its selecti
 The default measures every validation tile once, after five warm-up calls. It reports model loading and image reading/decoding separately from warmed batch-size-one predictions. Prediction time includes normalization, model inference, thresholding, and returning the binary mask. The one-second target is met when every measured prediction finishes in under 1,000 ms. Streamlit upload, preview, and download times are outside this benchmark.
 
 Set `--threads` to record a specific CPU thread count, or use `--limit` and `--seed` for a reproducible subset. Choose a fresh `--output` file for repeat runs. The JSON includes individual timings and identifies the model, device, threshold, and dataset split used.
+
+## Before and after a disaster
+
+Select **Before / after** in Streamlit, upload two aligned 512 × 512 RGB PNG or JPG photos of the same area, and click **Compare road masks**. Use the same crop, scale, and orientation so corresponding pixels cover the same ground. The app runs the existing checkpoint and threshold on both photos.
+
+The overlay marks roads detected before and missing after in red, and newly detected roads in cyan. **Potentially affected roads** is the number of missing road pixels divided by the number detected before. It shows `N/A` if no road was detected before. **Download road-loss mask** exports just the missing road pixels as a binary PNG.
+
+The comparison estimates changes in road detections. Differences in alignment, shadows, and image quality can also change the masks. The two predicted masks are visible beside the overlay so users can inspect the evidence for each change.
