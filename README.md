@@ -1,6 +1,6 @@
 # Agamotto
 
-Agamotto extracts roads from 512 × 512 aerial image tiles. Phase 1 prepares the labeled tiles, Phase 2 verifies the model on a small training subset, and Phase 3 trains the full baseline and prototypes the results interface.
+Agamotto extracts roads from 512 × 512 aerial image tiles. The Streamlit app uses the model and probability threshold chosen on the validation split to generate downloadable road masks.
 
 ## Prepare the data
 
@@ -150,11 +150,26 @@ Both runs used 680 training tiles and the same 85 validation tiles on the RTX 30
 
 The selected checkpoint is `artifacts/mobilenet-baseline/checkpoints/epoch_008.pt` at threshold 0.25. It reloaded offline and produced a grayscale 512 × 512 PNG with binary pixel values. The run's `best.pt` tracks the fixed 0.50 threshold, so use the selection report to load the calibrated winner.
 
-## Phase 3 Streamlit preview
+## Phase 4 Streamlit road extraction
+
+Install the app dependencies and start Streamlit from the project root. Open `http://127.0.0.1:8501`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-Start with the built-in synthetic example or upload 512 × 512 RGB tiles and same-stem grayscale PNG reference masks. Select a tile to view the original, binary reference mask, overlay, road coverage, and PNG download. For example, the downloaded mask for `tile_0001.jpg` is named `tile_0001.png`. Phase 4 will connect the trained model to this interface.
+Upload one or more 512 × 512 RGB JPG or PNG tiles and click **Extract roads**. Use **Tile to inspect** to switch between results. Each result shows the original, predicted mask, cyan road overlay and percentage of pixels predicted as road. Download an individual mask or a ZIP of the PNGs for a batch. A tile named `tile_0001.jpg` produces `tile_0001.png`, a 512 × 512 grayscale PNG with `0` for background and `255` for roads. Give each input a distinct filename stem.
+
+The app loads `artifacts/road-model-selection.json` and its winning checkpoint once per model configuration. It uses the selected probability threshold for every tile. The built-in sample previews a synthetic reference mask. A local copy of the report and trained weights is enough to run the app offline after dependencies are installed. Use the `AGAMOTTO_SELECTION` environment variable to point at a different report or set `AGAMOTTO_DEVICE` to `cpu` to run without CUDA. If the report or checkpoint changes at the same path, restart Streamlit.
+
+If the Phase 3 run directories are available, use the selection command above to generate the report. If the trained weights are missing, reproduce the selected MobileNetV3-Large architecture and select a checkpoint and threshold by mean road IoU on the validation split:
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.train --architecture unet_mobilenet_v3_large --device auto --epochs 8 --batch-size 4 --workers 4 --output artifacts/mobilenet-baseline
+.\.venv\Scripts\python.exe -m agamotto.select_model artifacts/mobilenet-baseline --device auto --top-k 0 --output artifacts/road-model-selection.json
+```
+
+Use fresh output paths when repeating a run. The selector records paths relative to the report when the checkpoint is inside the report's directory tree, so moving both together preserves the link.
+
+The Phase 4 local run reproduced MobileNetV3-Large on the existing split because the original Phase 3 weights were unavailable in this checkout. The selector compared eight checkpoints at thresholds from 0.05 to 0.95 on the 85 validation tiles. It selected epoch 8 at threshold **0.45**, with **48.99% mean road IoU** and **64.23% mean road F1**. Use this run's selection report with its own weights. The run used 680 training tiles and took about 4 minutes 18 seconds including validation and checkpoint writes on an RTX 4060 Laptop GPU.

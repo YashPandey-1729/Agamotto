@@ -170,6 +170,12 @@ def main() -> None:
         parser.error(f"choose a fresh --output path; {args.output} already exists")
     try:
         report = compare_runs(args)
+        # Keep reports portable when the checkpoints live next to the report.
+        output_parent = args.output.resolve().parent
+        for candidate in [*report["candidates"], report["winner"]]:
+            checkpoint = Path(candidate["checkpoint"])
+            if checkpoint.is_relative_to(output_parent):
+                candidate["checkpoint"] = checkpoint.relative_to(output_parent).as_posix()
         write_manifest(args.output, report)
     except (KeyError, OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
