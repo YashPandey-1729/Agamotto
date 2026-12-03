@@ -1,4 +1,4 @@
-"""Predict and export road masks for uploaded aerial tiles."""
+"""Predict and export road masks for uploaded aerial images."""
 
 import os
 from collections import Counter
@@ -9,10 +9,12 @@ from zipfile import ZipFile
 import numpy as np
 import streamlit as st
 
-from agamotto.data.catalog import TILE_SIZE
 from agamotto.demo import (
+    MAX_IMAGE_PIXELS,
+    MAX_IMAGE_SIDE,
+    MAX_UPLOAD_MB,
+    decode_aerial_image,
     decode_reference_mask,
-    decode_tile,
     encode_mask_png,
     mask_filename,
     road_overlay,
@@ -44,7 +46,7 @@ def show_preview(
             BytesIO(encode_mask_png(water)), caption="Flood mask · white marks water",
             width="stretch", output_format="PNG",
         )
-    image_col.image(image, caption="Aerial tile", width="stretch")
+    image_col.image(image, caption="Aerial image", width="stretch")
     mask_col.image(BytesIO(png), caption=mask_caption, width="stretch", output_format="PNG")
     if water is None:
         overlay_col.image(road_overlay(image, mask), caption="Overlay · cyan marks roads", width="stretch")
@@ -93,8 +95,8 @@ def predict_uploads(tiles) -> None:
         try:
             if stems[mask_filename(tile.name).casefold()] > 1:
                 raise ValueError("Use distinct filename stems so each mask has a unique filename.")
-            image = decode_tile(tile.getvalue())
-            predictions[index] = encode_mask_png(predictor.predict(image))
+            image = decode_aerial_image(tile.getvalue())
+            predictions[index] = encode_mask_png(predictor.predict_image(image))
         except (ValueError, RuntimeError) as exc:
             errors.append((tile.name, str(exc)))
         progress.progress((index + 1) / len(tiles), text="Extracting roads…")
@@ -105,14 +107,15 @@ def predict_uploads(tiles) -> None:
 def show_uploads() -> None:
     aerial_upload, flood_upload = st.columns(2)
     tiles = aerial_upload.file_uploader(
-        "Aerial tiles", type=["jpg", "jpeg", "png"], accept_multiple_files=True, max_upload_size=4,
+        "Aerial images", type=["jpg", "jpeg", "png"], accept_multiple_files=True, max_upload_size=MAX_UPLOAD_MB,
         key="aerial_tiles", on_change=clear_results,
-        help=f"Choose {TILE_SIZE} × {TILE_SIZE} RGB tiles with distinct filename stems.",
+        help=(f"RGB JPG or PNG with distinct filename stems. Up to {MAX_IMAGE_SIDE:,} pixels per side "
+              f"and {MAX_IMAGE_PIXELS:,} pixels total per image."),
     )
     floods = flood_upload.file_uploader(
-        "Flood masks (optional)", type=["png"], accept_multiple_files=True, max_upload_size=4,
+        "Flood masks (optional)", type=["png"], accept_multiple_files=True, max_upload_size=MAX_UPLOAD_MB,
         key="flood_masks",
-        help="White pixels mark water. Match the tile filename stem, for example tile_001_flood.png.",
+        help="White pixels mark water. Match the image dimensions and filename stem, for example tile_001_flood.png.",
     )
     if st.button("Extract roads", type="primary", disabled=not tiles):
         predict_uploads(tiles)
@@ -125,8 +128,12 @@ def show_uploads() -> None:
     if not predictions:
         return
 
-    index = st.selectbox("Tile to inspect", list(predictions), format_func=lambda i: tiles[i].name)
+    index = st.selectbox("Image to inspect", list(predictions), format_func=lambda i: tiles[i].name)
     tile = tiles[index]
+    image = decode_aerial_image(tile.getvalue())
+    height, width = image.shape[:2]
+    expected_size = (width, height)
+    roads = decode_reference_mask(predictions[index], expected_size=expected_size)
     water = None
     invalid_flood = False
     if floods:
@@ -136,13 +143,12 @@ def show_uploads() -> None:
         if index in matches:
             flood = floods[matches[index]]
             try:
-                water = decode_flood_mask(flood.getvalue())
+                water = decode_flood_mask(flood.getvalue(), expected_size=expected_size)
             except ValueError as exc:
                 invalid_flood = True
                 st.error(f"{flood.name}: {exc}")
         else:
             st.caption("No flood mask matched this tile.")
-    image, roads = decode_tile(tile.getvalue()), decode_reference_mask(predictions[index])
     show_preview(tile.name, image, roads, water=water)
     if not invalid_flood:
         version = st.session_state.get("route-upload-version", 0)
@@ -162,10 +168,10 @@ def show_uploads() -> None:
 def main() -> None:
     st.set_page_config(page_title="Agamotto | Road extraction", layout="wide")
     st.html(
-        f"""
+        """
         <style>
-        .block-container {{ max-width: 1180px; }}
-        .agamotto-header {{
+        .block-container { max-width: 1180px; }
+        .agamotto-header {
             display: grid;
             gap: 0.65rem;
             background: linear-gradient(115deg, #0e2931, #174b47);
@@ -174,24 +180,24 @@ def main() -> None:
             border-radius: 18px;
             padding: clamp(20px, 3vw, 34px);
             margin-bottom: 0.8rem;
-        }}
-        .agamotto-header h1 {{
+        }
+        .agamotto-header h1 {
             color: inherit;
             font-size: clamp(2rem, 5vw, 3rem);
             margin: 0;
             padding: 0;
-        }}
-        .agamotto-header p {{ color: #c9e5dc; margin: 0; }}
-        .agamotto-name {{ letter-spacing: 0.12em; font-size: 0.8rem; font-weight: 650; }}
+        }
+        .agamotto-header p { color: #c9e5dc; margin: 0; }
+        .agamotto-name { letter-spacing: 0.12em; font-size: 0.8rem; font-weight: 650; }
         </style>
         <header class="agamotto-header">
             <p class="agamotto-name">AGAMOTTO</p>
             <h1>Road extraction</h1>
-            <p>Extract road masks from {TILE_SIZE} × {TILE_SIZE} aerial tiles.</p>
+            <p>Extract road masks and plan routes from aerial images.</p>
         </header>
         """
     )
-    source = st.radio("Tile source", ["Upload tiles", "Built-in sample"], horizontal=True)
+    source = st.radio("Image source", ["Upload images", "Built-in sample"], horizontal=True)
     if source == "Built-in sample":
         st.caption("Synthetic aerial tile with an aligned reference mask.")
         image, roads = sample_pair()

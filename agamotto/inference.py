@@ -10,6 +10,7 @@ import torch
 from .data.catalog import TILE_SIZE
 from .data.dataset import IMAGENET_MEAN, IMAGENET_STD, normalize_rgb
 from .model import ENCODER_WEIGHTS, build_model
+from .tiling import DEFAULT_OVERLAP, stitch_probabilities
 
 
 class RoadPredictor:
@@ -27,8 +28,8 @@ class RoadPredictor:
         self._model = model.to(device, memory_format=self._memory_format).eval()
 
     @torch.inference_mode()
-    def predict(self, image: np.ndarray) -> np.ndarray:
-        """Return a 512 x 512 boolean road mask for an RGB uint8 tile."""
+    def predict_probabilities(self, image: np.ndarray) -> np.ndarray:
+        """Return a 512 x 512 float32 road probability map for an RGB uint8 tile."""
         if not isinstance(image, np.ndarray) or image.shape != (TILE_SIZE, TILE_SIZE, 3):
             raise ValueError(f"Expected a {TILE_SIZE} x {TILE_SIZE} RGB image with three channels.")
         if image.dtype != np.uint8:
@@ -41,7 +42,16 @@ class RoadPredictor:
             raise ValueError("The selected model must output one 512 x 512 road-logit map per tile.")
         if not torch.isfinite(logits).all().item():
             raise ValueError("The selected model produced non-finite road logits; check its checkpoint.")
-        return (logits.float().sigmoid()[0, 0] >= self.threshold).cpu().numpy()
+        return logits.float().sigmoid()[0, 0].cpu().numpy()
+
+    def predict(self, image: np.ndarray) -> np.ndarray:
+        """Return the original 512 x 512 boolean road mask at the checkpoint's threshold."""
+        return self.predict_probabilities(image) >= self.threshold
+
+    def predict_image(self, image: np.ndarray, *, overlap: int = DEFAULT_OVERLAP) -> np.ndarray:
+        """Average overlapping predictions, then threshold once at the input dimensions."""
+        probabilities = stitch_probabilities(image, self.predict_probabilities, overlap=overlap)
+        return probabilities >= self.threshold
 
 
 def _load_report(path: Path) -> dict:

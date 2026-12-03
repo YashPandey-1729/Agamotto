@@ -4,15 +4,15 @@ from pathlib import PurePath
 
 import numpy as np
 
-from .data.catalog import MASK_THRESHOLD
+from .data.catalog import MASK_THRESHOLD, TILE_SIZE
 from .demo import _decode
 
 
-def decode_flood_mask(content: bytes) -> np.ndarray:
-    """Decode a tile-sized PNG, with opaque white pixels marking water."""
+def decode_flood_mask(content: bytes, *, expected_size: tuple[int, int] = (TILE_SIZE, TILE_SIZE)) -> np.ndarray:
+    """Decode a PNG matching the aerial image, with opaque white pixels marking water."""
     mask = _decode(
         content, {"PNG"}, {"1", "L", "LA", "P", "RGB", "RGBA"},
-        "black-and-white PNG flood mask", convert_mode="RGBA",
+        "black-and-white PNG flood mask", convert_mode="RGBA", expected_size=expected_size,
     )
     return (mask >= MASK_THRESHOLD).all(axis=2)
 

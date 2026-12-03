@@ -8,17 +8,28 @@ from PIL import Image, ImageDraw
 
 from .data.catalog import MASK_THRESHOLD, TILE_SIZE
 
+MAX_IMAGE_SIDE = 4096
+MAX_IMAGE_PIXELS = 8 * 1024 * 1024
+MAX_UPLOAD_MB = 32
+
 
 def _decode(
     content: bytes, formats: set[str], modes: set[str], description: str,
-    *, convert_mode: str | None = None,
+    *, convert_mode: str | None = None, expected_size: tuple[int, int] | None = (TILE_SIZE, TILE_SIZE),
 ) -> np.ndarray:
     try:
         with Image.open(BytesIO(content)) as image:
             if image.format not in formats or image.mode not in modes:
                 raise ValueError(f"Use a {description}.")
-            if image.size != (TILE_SIZE, TILE_SIZE):
-                raise ValueError(f"Expected {TILE_SIZE} × {TILE_SIZE} pixels.")
+            if expected_size is not None and image.size != expected_size:
+                width, height = expected_size
+                raise ValueError(f"Expected {width} × {height} pixels.")
+            width, height = image.size
+            if max(width, height) > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS:
+                raise ValueError(
+                    f"Use an image with at most {MAX_IMAGE_SIDE:,} pixels per side "
+                    f"and {MAX_IMAGE_PIXELS:,} pixels total."
+                )
             if getattr(image, "n_frames", 1) != 1:
                 raise ValueError("Use a single-frame image.")
             if convert_mode is not None:
@@ -34,8 +45,17 @@ def decode_tile(content: bytes) -> np.ndarray:
     return _decode(content, {"JPEG", "PNG"}, {"RGB"}, "JPG or PNG in RGB mode")
 
 
-def decode_reference_mask(content: bytes) -> np.ndarray:
-    mask = _decode(content, {"PNG"}, {"1", "L"}, "black-and-white or grayscale PNG mask")
+def decode_aerial_image(content: bytes) -> np.ndarray:
+    """Load a native-size RGB upload for whole-image prediction."""
+    return _decode(content, {"JPEG", "PNG"}, {"RGB"}, "JPG or PNG in RGB mode", expected_size=None)
+
+
+def decode_reference_mask(
+    content: bytes, *, expected_size: tuple[int, int] = (TILE_SIZE, TILE_SIZE),
+) -> np.ndarray:
+    mask = _decode(
+        content, {"PNG"}, {"1", "L"}, "black-and-white or grayscale PNG mask", expected_size=expected_size,
+    )
     return mask >= MASK_THRESHOLD
 
 

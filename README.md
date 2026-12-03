@@ -1,6 +1,6 @@
 # Agamotto
 
-Agamotto extracts roads from 512 × 512 aerial image tiles. The Streamlit app uses the model and probability threshold chosen on the validation split to generate downloadable road masks.
+Agamotto extracts roads from aerial images. The Streamlit app uses the model and probability threshold chosen on the validation split to generate downloadable road masks.
 
 ## Prepare the data
 
@@ -159,7 +159,9 @@ Install the app dependencies and start Streamlit from the project root. Open `ht
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-Upload one or more 512 × 512 RGB JPG or PNG tiles and click **Extract roads**. Use **Tile to inspect** to switch between results. Each result shows the original, predicted mask, cyan road overlay and percentage of pixels predicted as road. Download an individual mask or a ZIP of the PNGs for a batch. A tile named `tile_0001.jpg` produces `tile_0001.png`, a 512 × 512 grayscale PNG with `0` for background and `255` for roads. Give each input a distinct filename stem.
+Upload one or more RGB JPG or PNG images and click **Extract roads**. Use **Image to inspect** to switch between results. Each result shows the original, predicted mask, cyan road overlay and percentage of pixels predicted as road. Download an individual mask or a ZIP for a batch. An image named `tile_0001.jpg` produces `tile_0001.png`, a grayscale PNG at the original dimensions with `0` for background and `255` for roads. Give each input a distinct filename stem.
+
+The model reads 512 × 512 tiles. Larger images use at least 64 pixels of overlap between neighboring tiles, with the final tile aligned to the image edge. The app averages road probabilities in overlapping regions and applies the selected threshold once to the stitched image. It pads any side shorter than 512 for inference and crops the prediction to the original dimensions. Uploads support up to 4,096 pixels per side, 8,388,608 pixels in total, and 32 MB per file. A supplied flood mask must match the image dimensions. The route planner uses the full stitched mask and can route across tile boundaries where the predicted road is connected.
 
 The app loads `artifacts/road-model-selection.json` and its winning checkpoint once per model configuration. It uses the selected probability threshold for every tile. The built-in sample previews a synthetic reference mask. A local copy of the report and trained weights is enough to run the app offline after dependencies are installed. Use the `AGAMOTTO_SELECTION` environment variable to point at a different report or set `AGAMOTTO_DEVICE` to `cpu` to run without CUDA. If the report or checkpoint changes at the same path, restart Streamlit.
 
