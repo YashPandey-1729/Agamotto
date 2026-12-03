@@ -203,3 +203,15 @@ Click **Extract roads** and select a tile. The flood mask appears beside the pre
 Install the packages in `requirements-demo.txt` and restart Streamlit if needed. Enable **Plan a route** under the result, then click near a road to set the start and destination. The planner uses the shortest path along predicted road centerlines and marks the points it snapped to. Route length is measured in pixels.
 
 Adding or replacing a flood mask recalculates the route with the same selected endpoints and flooded pixels excluded. If a point is flooded or the dry roads no longer connect, the planner explains why it could not find a route. **Clear route points** starts over. You can try routing without model weights using **Built-in sample**.
+
+## Laptop inference benchmark
+
+Run the benchmark from the project root with the trained checkpoint, its selection report, and the matching dataset split available locally:
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.benchmark --device cpu --output artifacts/road-benchmark-cpu.json
+```
+
+The default measures every validation tile once, after five warm-up calls. It reports model loading and image reading/decoding separately from warmed batch-size-one predictions. Prediction time includes normalization, model inference, thresholding, and returning the binary mask. The one-second target is met when every measured prediction finishes in under 1,000 ms. Streamlit upload, preview, and download times are outside this benchmark.
+
+Set `--threads` to record a specific CPU thread count, or use `--limit` and `--seed` for a reproducible subset. Choose a fresh `--output` file for repeat runs. The JSON includes individual timings and identifies the model, device, threshold, and dataset split used.
