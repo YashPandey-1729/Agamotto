@@ -202,7 +202,7 @@ Click **Extract roads** and select a tile. The flood mask appears beside the pre
 
 ### Process two folders in one batch
 
-Choose **Upload folders** in Streamlit. Select your `flood/` folder under **Aerial image folder** and your `mask/` folder under **Flood mask folder (optional)**. The folder names can vary. A mask matches by its exact path inside the selected folder, including the filename and extension. For example, `mask/east/test_002.png` matches `flood/east/test_002.png`. An image without a matching mask is treated as dry. Matched masks must have the same dimensions as the image. Use PNG for lossless flood masks.
+Choose **Upload folders** in Streamlit. Select your `flood/` folder under **Aerial image folder** and your `mask/` folder under **Flood mask folder (optional)**. The folder names can vary. Name each PNG mask with the image stem followed by `_flood.png` and keep it in the same relative subfolder. For example, `mask/east/test_001_flood.png` matches `flood/east/test_001.jpg`. This convention also works for `.jpeg` and `.png` aerial images. The app also accepts an exact filename match as a fallback. An image without a matching mask is treated as dry. Matched masks must have the same dimensions as the image.
 
 Click **Process all images**, then **Download all output images**. The ZIP preserves subfolders under `overlays/` and `road_masks/`. Overlays show submerged roads in red and usable roads in green when a mask is present, and predicted roads in cyan for dry images. A matched mask that cannot be read or has the wrong dimensions produces an error for that image. Its binary road mask is still included in the ZIP.
 

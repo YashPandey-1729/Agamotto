@@ -16,16 +16,35 @@ class FolderBatchTest(unittest.TestCase):
             "flood/north/a.png", "flood/south/a.png", "flood/south/a.jpg",
         ])
         masks = folder_paths([
-            "mask/south/a.png", "mask/test_002.png", "mask/west/a.png", "mask/TEST_001.PNG",
+            "mask/south/a_flood.png", "mask/test_002_flood.png", "mask/west/a_flood.png",
+            "mask/TEST_001_flood.png", "mask/north/a_flood.jpg",
         ])
 
         self.assertEqual(
             match_folder_masks(images, masks),
-            ({1: 1, 3: 0}, ["west/a.png", "TEST_001.PNG"]),
+            ({1: 1, 3: 0}, ["west/a_flood.png", "TEST_001_flood.png", "north/a_flood.jpg"]),
         )
         self.assertEqual(folder_output_names(images)[2:4], ["north/a.png", "south/a.png"])
         with self.assertRaisesRegex(ValueError, "same relative path"):
-            match_folder_masks(images, ["test_002.png", "test_002.png"])
+            match_folder_masks(images, ["test_002_flood.png", "test_002_flood.png"])
+
+    def test_suffix_matches_take_precedence_over_exact_filename_fallback(self):
+        images = ["test_001_flood.png", "test_001.png", "test_002.png"]
+        masks = ["test_001.png", "test_001_flood.png", "test_002.png"]
+
+        self.assertEqual(match_folder_masks(images, masks), ({1: 1, 2: 2}, ["test_001.png"]))
+
+    def test_png_flood_masks_match_jpeg_images_within_the_same_subfolder(self):
+        images = ["east/test_001.jpg", "west/test_001.jpg", "east/test_002.jpeg"]
+        masks = ["east/test_001_flood.png", "east/test_002_flood.png", "north/test_001_flood.png"]
+
+        self.assertEqual(match_folder_masks(images, masks), ({0: 0, 2: 1}, ["north/test_001_flood.png"]))
+
+    def test_png_flood_mask_stays_unpaired_when_two_jpeg_images_share_a_stem(self):
+        images = ["test_001.jpg", "test_001.jpeg"]
+        masks = ["test_001_flood.png"]
+
+        self.assertEqual(match_folder_masks(images, masks), ({}, masks))
 
     def test_output_names_avoid_same_stems_and_subfolder_collisions(self):
         self.assertEqual(
@@ -49,7 +68,7 @@ class FolderBatchTest(unittest.TestCase):
         roads = encode_mask_png(np.array([[True, True, False]]))
         water = BytesIO(encode_mask_png(np.array([[False, True, True]])))
         names = folder_paths(["flood/north/tile.png", "flood/south/tile.png"])
-        matches, _ = match_folder_masks(names, folder_paths(["mask/south/tile.png"]))
+        matches, _ = match_folder_masks(names, folder_paths(["mask/south/tile_flood.png"]))
 
         archive, errors = export_folder_results(
             [image, image], [water], folder_output_names(names), {0: roads, 1: roads}, matches,
@@ -98,3 +117,18 @@ class FolderBatchTest(unittest.TestCase):
         self.assertEqual(errors, {})
         with ZipFile(BytesIO(archive)) as results, Image.open(BytesIO(results.read("overlays/tile.png"))) as overlay:
             self.assertEqual(overlay.getpixel((0, 0)), (211, 46, 53))
+
+    def test_zip_exports_flood_overlay_for_jpeg_with_png_mask(self):
+        image, water = BytesIO(), BytesIO()
+        Image.new("RGB", (2, 1), (80, 80, 80)).save(image, format="JPEG")
+        Image.new("L", (2, 1), 255).save(water, format="PNG")
+        roads = encode_mask_png(np.ones((1, 2), dtype=bool))
+        names = folder_paths(["flood/east/test_001.jpg"])
+        matches, _ = match_folder_masks(names, folder_paths(["mask/east/test_001_flood.png"]))
+
+        archive, errors = export_folder_results([image], [water], folder_output_names(names), {0: roads}, matches)
+
+        self.assertEqual(errors, {})
+        with ZipFile(BytesIO(archive)) as results:
+            with Image.open(BytesIO(results.read("overlays/east/test_001.png"))) as overlay:
+                self.assertEqual(overlay.getpixel((0, 0)), (211, 46, 53))

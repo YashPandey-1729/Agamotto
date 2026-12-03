@@ -172,7 +172,8 @@ def show_uploads(*, directory: bool = False) -> None:
         "Flood mask folder (optional)" if directory else "Flood masks (optional)",
         type=IMAGE_TYPES if directory else ["png"], accept_multiple_files=multiple, max_upload_size=MAX_UPLOAD_MB,
         key="flood_folder" if directory else "flood_masks", on_change=clear_folder_exports if directory else None,
-        help=("White pixels mark water. Match each image's relative path, filename, and dimensions."
+        help=("White pixels mark water. For test_001.jpg, use test_001_flood.png in the same relative "
+              "subfolder and with the same dimensions."
               if directory else "White pixels mark water. Match the image dimensions and filename stem, "
               "for example tile_001_flood.png."),
     )
@@ -187,7 +188,7 @@ def show_uploads(*, directory: bool = False) -> None:
             st.error(str(exc))
             return
         output_names = folder_output_names(tile_names)
-        warnings = [f"Flood mask '{name}' has no matching aerial image." for name in unmatched]
+        warnings = [f"Flood mask '{name}' is unpaired." for name in unmatched]
     else:
         output_names = [mask_filename(name) for name in tile_names]
         matches, warnings = match_flood_masks(tile_names, flood_names)

@@ -1,5 +1,6 @@
 """Match directory uploads and export full-size road results."""
 
+from collections import Counter
 from io import BytesIO
 from pathlib import PurePosixPath
 from zipfile import ZipFile
@@ -22,13 +23,31 @@ def folder_paths(names: list[str]) -> list[str]:
 
 
 def match_folder_masks(images: list[str], masks: list[str]) -> tuple[dict[int, int], list[str]]:
-    """Match the complete relative path, including the image extension."""
+    """Match _flood masks, including PNG masks for JPEG images, before exact names."""
     mask_indices = {path: index for index, path in enumerate(masks)}
     if len(mask_indices) != len(masks):
         raise ValueError("The mask folder contains more than one upload for the same relative path.")
-    image_paths = set(images)
-    pairs = {index: mask_indices[path] for index, path in enumerate(images) if path in mask_indices}
-    return pairs, [path for path in masks if path not in image_paths]
+
+    suffixed_paths = []
+    jpeg_png_paths = []
+    for name in images:
+        path = PurePosixPath(name)
+        suffixed = path.with_name(f"{path.stem}_flood{path.suffix}")
+        suffixed_paths.append(suffixed.as_posix())
+        is_jpeg = path.suffix.lower() in {".jpg", ".jpeg"}
+        jpeg_png_paths.append(suffixed.with_suffix(".png").as_posix() if is_jpeg else None)
+
+    pairs = {}
+    for candidates in (suffixed_paths, jpeg_png_paths, images):
+        available = [
+            (index, path) for index, path in enumerate(candidates)
+            if path is not None and index not in pairs and path in mask_indices
+        ]
+        occurrences = Counter(path for _, path in available)
+        for index, path in available:
+            if occurrences[path] == 1:
+                pairs[index] = mask_indices.pop(path)
+    return pairs, list(mask_indices)
 
 
 def folder_output_names(paths: list[str]) -> list[str]:
