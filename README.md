@@ -1,6 +1,6 @@
 # Agamotto
 
-Agamotto extracts roads from 512 × 512 aerial image tiles. Phase 1 prepares the labeled tiles for training, validation, and local holdout evaluation.
+Agamotto extracts roads from 512 × 512 aerial image tiles. Phase 1 prepares the labeled tiles; Phase 2 verifies the segmentation training pipeline on a small training subset.
 
 ## Prepare the data
 
@@ -29,3 +29,70 @@ Each sample has a `tile_id`, an ImageNet-normalized `float32` RGB array with sha
 ```shell
 python -m unittest discover -s tests
 ```
+
+## Phase 2: verify the model pipeline
+
+The model is a U-Net with a pretrained ImageNet ResNet-18 encoder, four encoder skip connections, and a full-resolution decoder. It returns one road logit per input pixel. The loss adds `BCEWithLogitsLoss` and mean per-tile soft Dice loss with equal weights. Mask probabilities are thresholded at 0.5 for road IoU and F1; scores are averaged over tiles, excluding the background class. Empty ground truth plus an empty prediction scores 1.
+
+Create a training environment (PowerShell example):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-train.txt
+```
+
+For an NVIDIA GPU, install the matching CUDA wheels before running training. The verified local environment uses PyTorch 2.9.1 and torchvision 0.24.1 with CUDA 12.8:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch==2.9.1+cu128 torchvision==0.24.1+cu128 --index-url https://download.pytorch.org/whl/cu128
+```
+
+Prepare the Phase 1 manifest if it does not already exist, then run the learning check:
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.data
+.\.venv\Scripts\python.exe -m agamotto.overfit --device auto
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+The first model construction downloads the published ResNet-18 encoder weights (about 45 MB). The check selects eight tiles **only from the manifest's training split**, using seed 42. It caches them without augmentation and trains every layer at the original 512 × 512 resolution, with batch size 2, AdamW at learning rate 0.001, and CUDA mixed precision when available. It checks inference-mode predictions after every epoch, stops at mean training road IoU >= 0.85, and allows up to 120 epochs by default. It exits unsuccessfully if that target is missed or the loss does not improve.
+
+Use `--tiles 16`, `--epochs`, `--batch-size`, `--lr`, `--seed`, `--data-root`, and `--manifest` to configure a run. Use a fresh `--output` directory to repeat the check; existing results are protected from overwriting. On CPU the same command works but takes longer. CUDA kernels can still differ slightly between hardware/software versions despite fixed seeds and deterministic cuDNN settings.
+
+Local outputs in `artifacts/phase2/`:
+
+| File or directory | Contents |
+|---|---|
+| `config.json` | Tile IDs, seed, manifest hash, normalization, versions, and training settings |
+| `history.json` | Initial and per-epoch loss, mean road IoU/F1, and per-tile metrics |
+| `best.pt` | Best training-IoU model weights, configuration, epoch, and metrics |
+| `summary.json` | Pass/fail result, initial/best metrics, and elapsed time |
+| `before/`, `after/` | Binary 512 × 512 predictions and comparison sheets for every selected tile |
+
+Each comparison sheet shows the image, ground truth, predicted mask, cyan prediction overlay, and errors (green = true positive, red = false positive, yellow = missed road). Inspect the sheets for image-mask alignment, learned road shapes, and an absence of all-background collapse. These are **training-set memorization scores**, not validation or holdout performance. Full baseline training and validation-based checkpoint/threshold selection belong to later phases.
+
+Load a saved model without downloading encoder weights:
+
+```python
+import torch
+from agamotto.model import RoadUNet
+
+checkpoint = torch.load("artifacts/phase2/best.pt", map_location="cpu", weights_only=True)
+model = RoadUNet(pretrained=False)
+model.load_state_dict(checkpoint["model_state_dict"])
+model.eval()
+```
+
+For inference, reuse Phase 1's `normalize_rgb`, add a batch dimension, and apply `torch.sigmoid` to the output logits. The Phase 2 checkpoint is a diagnostic model fitted to eight tiles. Keep the supplied images, masks, manifest, checkpoints, and previews local; generated artifacts remain ignored by Git.
+
+### Verified Phase 2 run (2026-12-03)
+
+Built from Phase 1 commit `fd30a1a`. The supplied 850 pairs produced 680 training, 85 validation, and 85 holdout tiles. The default eight-tile check passed on an RTX 4060 Laptop GPU at epoch 102 (about 32 seconds for the run after dependency/data setup).
+
+| Metric on the eight fixed training tiles | Before training | Best checkpoint |
+|---|---:|---:|
+| BCE + Dice loss | 1.4816 | 0.2759 |
+| Mean road IoU | 0.00% | 85.49% |
+| Mean road F1 | 0.00% | 92.10% |
+
+All eight comparison sheets were visually inspected. Predictions follow the road networks and align with the labels; remaining errors include small gaps, thin branches, and road-width differences. Per-tile IoU ranges from 75.31% to 90.95%. The saved checkpoint also reloads on CPU with downloads blocked and reproduces the aggregate scores to within 0.00001. All eight saved prediction PNGs are 512 × 512 grayscale images containing only 0 and 255. Nine data/model tests pass in the CUDA training environment. No validation or holdout metrics were used for this memorization check. Full records and imagery remain in the ignored local `artifacts/phase2/` directory.
