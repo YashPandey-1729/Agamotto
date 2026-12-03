@@ -10,6 +10,7 @@ from zlib import compress, decompress
 import numpy as np
 import streamlit as st
 
+from agamotto.batch import export_folder_results, folder_output_names, folder_paths, match_folder_masks
 from agamotto.change import change_overlay, compare_road_masks
 from agamotto.data.catalog import TILE_SIZE
 from agamotto.demo import (
@@ -28,6 +29,7 @@ from agamotto.flood import decode_flood_mask, flood_overlay, match_flood_masks
 from agamotto.route_view import show_route_planner
 
 DEFAULT_SELECTION = Path(__file__).resolve().parent / "artifacts" / "road-model-selection.json"
+IMAGE_TYPES = ["jpg", "jpeg", "png"]
 
 
 @st.cache_resource(show_spinner=False)
@@ -84,7 +86,12 @@ def show_preview(
     )
 
 
+def clear_folder_exports() -> None:
+    st.session_state.pop("folder_exports", None)
+
+
 def clear_results() -> None:
+    clear_folder_exports()
     st.session_state.pop("predictions", None)
     st.session_state.pop("gap_repair_inputs", None)
     st.session_state["route-upload-version"] = st.session_state.get("route-upload-version", 0) + 1
@@ -93,18 +100,19 @@ def clear_results() -> None:
             del st.session_state[key]
 
 
-def predict_uploads(tiles) -> None:
+def predict_uploads(tiles, output_names: list[str]) -> None:
     clear_results()
     predictor = load_upload_predictor()
     if predictor is None:
         return
 
-    stems = Counter(mask_filename(tile.name).casefold() for tile in tiles)
+    names = [name.casefold() for name in output_names]
+    occurrences = Counter(names)
     predictions, probability_maps, errors = {}, {}, []
     progress = st.progress(0, text="Extracting roads…")
     for index, tile in enumerate(tiles):
         try:
-            if stems[mask_filename(tile.name).casefold()] > 1:
+            if occurrences[names[index]] > 1:
                 raise ValueError("Use distinct filename stems so each mask has a unique filename.")
             image = decode_aerial_image(tile.getvalue())
             probabilities = predictor.predict_image_probabilities(image)
@@ -149,21 +157,44 @@ def show_gap_repairs(
     st.caption(f"{count} proposed {'connection' if count == 1 else 'connections'}")
 
 
-def show_uploads() -> None:
+def show_uploads(*, directory: bool = False) -> None:
     aerial_upload, flood_upload = st.columns(2)
+    multiple = "directory" if directory else True
+    aerial_help = "RGB JPG or PNG. " if directory else "RGB JPG or PNG with distinct filename stems. "
     tiles = aerial_upload.file_uploader(
-        "Aerial images", type=["jpg", "jpeg", "png"], accept_multiple_files=True, max_upload_size=MAX_UPLOAD_MB,
-        key="aerial_tiles", on_change=clear_results,
-        help=(f"RGB JPG or PNG with distinct filename stems. Up to {MAX_IMAGE_SIDE:,} pixels per side "
+        "Aerial image folder" if directory else "Aerial images",
+        type=IMAGE_TYPES, accept_multiple_files=multiple, max_upload_size=MAX_UPLOAD_MB,
+        key="aerial_folder" if directory else "aerial_tiles", on_change=clear_results,
+        help=(f"{aerial_help}Up to {MAX_IMAGE_SIDE:,} pixels per side "
               f"and {MAX_IMAGE_PIXELS:,} pixels total per image."),
     )
     floods = flood_upload.file_uploader(
-        "Flood masks (optional)", type=["png"], accept_multiple_files=True, max_upload_size=MAX_UPLOAD_MB,
-        key="flood_masks",
-        help="White pixels mark water. Match the image dimensions and filename stem, for example tile_001_flood.png.",
+        "Flood mask folder (optional)" if directory else "Flood masks (optional)",
+        type=IMAGE_TYPES if directory else ["png"], accept_multiple_files=multiple, max_upload_size=MAX_UPLOAD_MB,
+        key="flood_folder" if directory else "flood_masks", on_change=clear_folder_exports if directory else None,
+        help=("White pixels mark water. Match each image's relative path, filename, and dimensions."
+              if directory else "White pixels mark water. Match the image dimensions and filename stem, "
+              "for example tile_001_flood.png."),
     )
-    if st.button("Extract roads", type="primary", disabled=not tiles):
-        predict_uploads(tiles)
+    tile_names = [tile.name for tile in tiles]
+    flood_names = [flood.name for flood in floods]
+    if directory:
+        try:
+            tile_names = folder_paths(tile_names)
+            flood_names = folder_paths(flood_names)
+            matches, unmatched = match_folder_masks(tile_names, flood_names)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        output_names = folder_output_names(tile_names)
+        warnings = [f"Flood mask '{name}' has no matching aerial image." for name in unmatched]
+    else:
+        output_names = [mask_filename(name) for name in tile_names]
+        matches, warnings = match_flood_masks(tile_names, flood_names)
+
+    label = "Process all images" if directory else "Extract roads"
+    if st.button(label, type="primary", disabled=not tiles):
+        predict_uploads(tiles, output_names)
     if not tiles or "predictions" not in st.session_state:
         return
 
@@ -173,45 +204,59 @@ def show_uploads() -> None:
     if not predictions:
         return
 
-    index = st.selectbox("Image to inspect", list(predictions), format_func=lambda i: tiles[i].name)
+    for warning in warnings:
+        st.warning(warning)
+
+    flood_errors = {}
+    if directory:
+        if "folder_exports" not in st.session_state:
+            with st.spinner("Preparing output images…"):
+                st.session_state.folder_exports = export_folder_results(tiles, floods, output_names, predictions, matches)
+        archive, flood_errors = st.session_state.folder_exports
+        for index, error in flood_errors.items():
+            st.error(f"{tile_names[index]}: {error} Only the binary road mask was exported for this image.")
+        st.download_button(
+            "Download all output images", archive, file_name="agamotto_results.zip",
+            mime="application/zip", on_click="ignore",
+        )
+
+    index = st.selectbox("Image to inspect", list(predictions), format_func=lambda i: tile_names[i])
     tile = tiles[index]
     image = decode_aerial_image(tile.getvalue())
     height, width = image.shape[:2]
     expected_size = (width, height)
     roads = decode_reference_mask(predictions[index], expected_size=expected_size)
     water = None
-    invalid_flood = False
-    if floods:
-        matches, warnings = match_flood_masks([tile.name for tile in tiles], [flood.name for flood in floods])
-        for warning in warnings:
-            st.warning(warning)
-        if index in matches:
-            flood = floods[matches[index]]
-            try:
-                water = decode_flood_mask(flood.getvalue(), expected_size=expected_size)
-            except ValueError as exc:
-                invalid_flood = True
-                st.error(f"{flood.name}: {exc}")
-        else:
-            st.caption("No flood mask matched this tile.")
-    show_preview(tile.name, image, roads, water=water)
+    invalid_flood = index in flood_errors
+    if index in matches and not invalid_flood:
+        flood = floods[matches[index]]
+        try:
+            water = decode_flood_mask(flood.getvalue(), expected_size=expected_size, allow_jpeg=directory)
+        except ValueError as exc:
+            invalid_flood = True
+            st.error(f"{flood.name}: {exc}")
+    if directory and index not in matches:
+        st.caption("No matching flood mask. Treating this image as dry.")
+    elif not directory and floods and index not in matches:
+        st.caption("No flood mask matched this tile.")
+    show_preview(output_names[index], image, roads, water=water)
     if "gap_repair_inputs" in st.session_state and st.checkbox(
         "Preview gap repair", help="Show proposed road connections in a separate preview.",
     ):
         probability_maps, threshold = st.session_state.gap_repair_inputs
         show_gap_repairs(
             image, roads, probability_maps[index], threshold,
-            water=water, has_uploaded_flood_masks=bool(floods),
+            water=water, has_uploaded_flood_masks=invalid_flood if directory else bool(floods),
         )
     if not invalid_flood:
         version = st.session_state.get("route-upload-version", 0)
         show_route_planner(image, roads, water, key=f"upload:{version}:{index}")
 
-    if len(predictions) > 1:
+    if not directory and len(predictions) > 1:
         archive = BytesIO()
         with ZipFile(archive, "w") as masks:
             for index, png in predictions.items():
-                masks.writestr(mask_filename(tiles[index].name), png)
+                masks.writestr(output_names[index], png)
         st.download_button(
             "Download all masks", archive.getvalue(), file_name="road_masks.zip",
             mime="application/zip", on_click="ignore",
@@ -314,7 +359,10 @@ def main() -> None:
         </header>
         """
     )
-    source = st.radio("Image source", ["Upload images", "Built-in sample", "Before / after"], horizontal=True)
+    source = st.radio(
+        "Image source", ["Upload images", "Upload folders", "Built-in sample", "Before / after"],
+        horizontal=True, on_change=clear_results,
+    )
     if source == "Built-in sample":
         st.caption("Synthetic aerial tile with an aligned reference mask.")
         image, roads = sample_pair()
@@ -323,7 +371,7 @@ def main() -> None:
     elif source == "Before / after":
         show_before_after()
     else:
-        show_uploads()
+        show_uploads(directory=source == "Upload folders")
 
 
 if __name__ == "__main__":

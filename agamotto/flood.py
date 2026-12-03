@@ -8,11 +8,15 @@ from .data.catalog import MASK_THRESHOLD, TILE_SIZE
 from .demo import _decode
 
 
-def decode_flood_mask(content: bytes, *, expected_size: tuple[int, int] = (TILE_SIZE, TILE_SIZE)) -> np.ndarray:
-    """Decode a PNG matching the aerial image, with opaque white pixels marking water."""
+def decode_flood_mask(
+    content: bytes, *, expected_size: tuple[int, int] = (TILE_SIZE, TILE_SIZE), allow_jpeg: bool = False,
+) -> np.ndarray:
+    """Decode a mask matching the aerial image, with opaque white pixels marking water."""
+    formats = {"PNG", "JPEG"} if allow_jpeg else {"PNG"}
+    description = "black-and-white PNG or JPG flood mask" if allow_jpeg else "black-and-white PNG flood mask"
     mask = _decode(
-        content, {"PNG"}, {"1", "L", "LA", "P", "RGB", "RGBA"},
-        "black-and-white PNG flood mask", convert_mode="RGBA", expected_size=expected_size,
+        content, formats, {"1", "L", "LA", "P", "RGB", "RGBA"},
+        description, convert_mode="RGBA", expected_size=expected_size,
     )
     return (mask >= MASK_THRESHOLD).all(axis=2)
 

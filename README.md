@@ -200,6 +200,12 @@ In Streamlit, upload the image under **Aerial images** and a PNG mask of the sam
 
 Click **Extract roads** and select a tile. The flood mask appears beside the predicted road mask, with water shown in white. The overlay marks predicted usable roads in green and predicted submerged roads in red. **Usable roads** divides the number of predicted road pixels outside the flood mask by the total number of predicted road pixels. It shows `N/A` when the model predicts no roads. The normal road mask download still includes all predicted roads. You can change the flood mask to compare water levels without running road extraction again.
 
+### Process two folders in one batch
+
+Choose **Upload folders** in Streamlit. Select your `flood/` folder under **Aerial image folder** and your `mask/` folder under **Flood mask folder (optional)**. The folder names can vary. A mask matches by its exact path inside the selected folder, including the filename and extension. For example, `mask/east/test_002.png` matches `flood/east/test_002.png`. An image without a matching mask is treated as dry. Matched masks must have the same dimensions as the image. Use PNG for lossless flood masks.
+
+Click **Process all images**, then **Download all output images**. The ZIP preserves subfolders under `overlays/` and `road_masks/`. Overlays show submerged roads in red and usable roads in green when a mask is present, and predicted roads in cyan for dry images. A matched mask that cannot be read or has the wrong dimensions produces an error for that image. Its binary road mask is still included in the ZIP.
+
 ## Road routing
 
 Install the packages in `requirements-demo.txt` and restart Streamlit if needed. Enable **Plan a route** under the result, then click near a road to set the start and destination. The planner uses the shortest path along predicted road centerlines and marks the points it snapped to. Route length is measured in pixels.
