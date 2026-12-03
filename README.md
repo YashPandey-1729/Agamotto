@@ -126,6 +126,30 @@ The RTX 3050 laptop run trained for 10 epochs on 680 tiles and scored all 85 val
 | Epoch 8 (highest IoU at 0.5) | 0.7033 | 46.34% | 61.84% |
 | Epoch 10 | 0.6163 | 43.60% | 58.67% |
 
+## Model selection within the original training budget
+
+The `unet_mobilenet_v3_large` candidate uses an ImageNet-pretrained MobileNetV3-Large encoder, four U-Net skip connections, and a compact decoder. It predicts one road logit per pixel at 512 × 512. Training uses the same data split, augmentation, loss, and learning rate as the ResNet-18 run.
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.train --architecture unet_mobilenet_v3_large --device cuda --epochs 14 --batch-size 4 --workers 2 --max-training-seconds 1080 --output artifacts/mobilenet-baseline
+.\.venv\Scripts\python.exe -m agamotto.select_model artifacts/phase3 artifacts/mobilenet-baseline --device cuda --top-k 0 --max-training-seconds 1164.525 --output artifacts/road-model-selection.json
+```
+
+The training budget includes validation and checkpoint writes. The trainer uses completed epoch times to decide whether to start another epoch, and the selector checks the measured duration before considering a run. Selection compares both architectures at a fixed probability of 0.50 and sweeps thresholds from 0.05 to 0.95 on the same validation tiles. The holdout remains available for final evaluation.
+
+The local `artifacts/road-model-selection.json` report identifies the selected checkpoint, architecture, probability threshold, and validation results. Use `build_model(architecture, pretrained=False)` to reload the selected weights offline.
+
+### Validation comparison
+
+Both runs used 680 training tiles and the same 85 validation tiles on the RTX 3050. The compact run completed eight epochs within the time budget. The selector scored all 18 saved checkpoints and ranked them by mean road IoU.
+
+| U-Net encoder | Training and validation time | Best road IoU at 0.50 | Best calibrated road IoU | Road F1 at that threshold | Selected threshold |
+|---|---:|---:|---:|---:|---:|
+| ResNet-18 | 19m 25s | 46.34% | 46.53% | 61.98% | 0.60 |
+| MobileNetV3-Large | 16m 44s | 48.74% | 48.97% | 64.23% | 0.25 |
+
+The selected checkpoint is `artifacts/mobilenet-baseline/checkpoints/epoch_008.pt` at threshold 0.25. It reloaded offline and produced a grayscale 512 × 512 PNG with binary pixel values. The run's `best.pt` tracks the fixed 0.50 threshold, so use the selection report to load the calibrated winner.
+
 ## Phase 3 Streamlit preview
 
 ```powershell

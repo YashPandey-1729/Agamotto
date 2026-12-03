@@ -17,7 +17,7 @@ from .data.dataset import IMAGENET_MEAN, IMAGENET_STD
 from .data.splits import write_manifest
 from .losses import BCEDiceLoss
 from .metrics import road_scores
-from .model import RoadUNet
+from .model import BASELINE_ARCHITECTURE, ENCODER_WEIGHTS, build_model
 from .overfit import seed_everything
 
 
@@ -41,11 +41,16 @@ def move_batch(batch, device: torch.device, amp: bool) -> tuple[torch.Tensor, to
     )
 
 
-def train_epoch(model, loader, criterion, optimizer, scaler, device: torch.device) -> float:
+def train_epoch(
+    model, loader, criterion, optimizer, scaler, device: torch.device,
+    *, deadline: float | None = None,
+) -> float | None:
     model.train()
     amp = device.type == "cuda"
     loss_sum = torch.zeros((), device=device)
     for batch in loader:
+        if deadline is not None and time.perf_counter() >= deadline:
+            return None
         images, masks = move_batch(batch, device, amp)
         optimizer.zero_grad(set_to_none=True)
         with torch.autocast(device_type=device.type, enabled=amp):
@@ -109,14 +114,15 @@ def run(args: argparse.Namespace) -> dict:
     train_loader = make_loader(train_data, args, shuffle=True, amp=amp)
     validation_loader = make_loader(validation_data, args, shuffle=False, amp=amp)
     memory_format = torch.channels_last if amp else torch.contiguous_format
-    model = RoadUNet(pretrained=True).to(device, memory_format=memory_format)
+    architecture = getattr(args, "architecture", BASELINE_ARCHITECTURE)
+    model = build_model(architecture, pretrained=True).to(device, memory_format=memory_format)
     criterion = BCEDiceLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
 
     config = {
-        "architecture": "unet_resnet18",
-        "encoder_weights": "IMAGENET1K_V1",
+        "architecture": architecture,
+        "encoder_weights": ENCODER_WEIGHTS[architecture],
         "loss": "BCEWithLogits + per-tile soft Dice (equal weights)",
         "optimizer": "AdamW",
         "epochs": args.epochs,
@@ -141,15 +147,25 @@ def run(args: argparse.Namespace) -> dict:
     checkpoint_dir.mkdir()
     write_manifest(args.output / "config.json", config)
     print(
-        f"Device: {device} | {len(train_data)} train tiles | {len(validation_data)} validation tiles",
+        f"{architecture} | {device} | {len(train_data)} train tiles | {len(validation_data)} validation tiles",
         flush=True,
     )
 
     history = []
     best = None
     started = time.perf_counter()
+    time_budget = getattr(args, "max_training_seconds", None)
+    deadline = started + time_budget if time_budget is not None else None
+    longest_epoch = 0.0
     for epoch in range(1, args.epochs + 1):
-        train_loss = train_epoch(model, train_loader, criterion, optimizer, scaler, device)
+        epoch_started = time.perf_counter()
+        if deadline is not None and epoch_started + longest_epoch >= deadline:
+            break
+        train_loss = train_epoch(
+            model, train_loader, criterion, optimizer, scaler, device, deadline=deadline,
+        )
+        if train_loss is None or (deadline is not None and time.perf_counter() >= deadline):
+            break
         if not math.isfinite(train_loss):
             raise RuntimeError(f"Non-finite training loss at epoch {epoch}")
         metrics = validate(model, validation_loader, criterion, device, args.threshold)
@@ -175,6 +191,7 @@ def run(args: argparse.Namespace) -> dict:
             promote_checkpoint(checkpoint_path, args.output / "best.pt")
         history.append(record)
         write_manifest(args.output / "history.json", {"epochs": history})
+        longest_epoch = max(longest_epoch, time.perf_counter() - epoch_started)
         print(
             f"Epoch {epoch:02d}/{args.epochs}: train loss={train_loss:.4f} "
             f"validation loss={metrics['loss']:.4f} road IoU={metrics['road_iou']:.4f} "
@@ -182,11 +199,16 @@ def run(args: argparse.Namespace) -> dict:
             flush=True,
         )
 
+    if best is None:
+        raise RuntimeError("The time budget expired before a complete epoch was recorded")
+    if len(history) < args.epochs:
+        print(f"Stopped at {len(history)} complete epochs under the time-budget setting", flush=True)
     summary = {
         "epochs_run": len(history),
         "best": best,
         "checkpoint": "best.pt",
         "seconds": time.perf_counter() - started,
+        "max_training_seconds": time_budget,
     }
     write_manifest(args.output / "summary.json", summary)
     print(f"Saved {args.output} | best epoch {best['epoch']}", flush=True)
@@ -198,7 +220,12 @@ def main() -> None:
     parser.add_argument("--data-root", type=Path, default=Path("ML-M1_road_tiles"))
     parser.add_argument("--manifest", type=Path, default=Path("artifacts/data/split.json"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/phase3"))
+    parser.add_argument("--architecture", choices=ENCODER_WEIGHTS, default=BASELINE_ARCHITECTURE)
     parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument(
+        "--max-training-seconds", type=float,
+        help="Stop starting epochs when the remaining budget cannot fit the longest completed epoch",
+    )
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--lr", type=float, default=3e-4)
@@ -210,6 +237,10 @@ def main() -> None:
         parser.error("epochs and batch-size must be positive; workers must be nonnegative")
     if not math.isfinite(args.lr) or args.lr <= 0 or not 0 < args.threshold < 1:
         parser.error("learning rate must be positive and threshold must be in (0, 1)")
+    if args.max_training_seconds is not None and (
+        not math.isfinite(args.max_training_seconds) or args.max_training_seconds <= 0
+    ):
+        parser.error("maximum training seconds must be finite and positive")
     try:
         run(args)
     except (OSError, ValueError, RuntimeError) as exc:

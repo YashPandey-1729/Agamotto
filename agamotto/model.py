@@ -1,9 +1,16 @@
-"""Full-resolution binary U-Net with an ImageNet ResNet-18 encoder."""
+"""Full-resolution binary U-Net models with ImageNet encoders."""
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 from torchvision.models import ResNet18_Weights, resnet18
+
+BASELINE_ARCHITECTURE = "unet_resnet18"
+COMPACT_ARCHITECTURE = "unet_mobilenet_v3_large"
+ENCODER_WEIGHTS = {
+    BASELINE_ARCHITECTURE: "IMAGENET1K_V1",
+    COMPACT_ARCHITECTURE: "IMAGENET1K_V2",
+}
 
 
 class DecoderBlock(nn.Module):
@@ -61,3 +68,14 @@ class RoadUNet(nn.Module):
         x = self.decode1(x, e1.shape[-2:], e1)
         x = self.decode0(x, image.shape[-2:])
         return self.head(x)
+
+
+def build_model(architecture: str, *, pretrained: bool = True) -> nn.Module:
+    """Construct the training or offline inference architecture named by a checkpoint."""
+    if architecture == BASELINE_ARCHITECTURE:
+        return RoadUNet(pretrained=pretrained)
+    if architecture == COMPACT_ARCHITECTURE:
+        from .compact_model import CompactRoadUNet
+
+        return CompactRoadUNet(pretrained=pretrained)
+    raise ValueError(f"Unknown architecture {architecture!r}. Choose from {tuple(ENCODER_WEIGHTS)}.")

@@ -14,6 +14,7 @@ except ImportError as exc:
     raise unittest.SkipTest("Install requirements-train.txt for baseline tests") from exc
 
 from agamotto.losses import BCEDiceLoss
+from agamotto.model import BASELINE_ARCHITECTURE
 from agamotto.train import run, validate
 
 
@@ -56,9 +57,9 @@ class BaselineTrainingTest(unittest.TestCase):
                 data_root=root, manifest=manifest, output=output, epochs=2, batch_size=1,
                 workers=0, lr=0.001, seed=42, threshold=0.5, device="cpu",
             )
-            with patch("agamotto.train.RoadUNet", return_value=torch.nn.Conv2d(3, 1, 1)) as model:
+            with patch("agamotto.train.build_model", return_value=torch.nn.Conv2d(3, 1, 1)) as model:
                 summary = run(args)
-            model.assert_called_once_with(pretrained=True)
+            model.assert_called_once_with(BASELINE_ARCHITECTURE, pretrained=True)
 
             history = json.loads((output / "history.json").read_text(encoding="utf-8"))["epochs"]
             self.assertEqual([row["epoch"] for row in history], [1, 2])
