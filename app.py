@@ -18,6 +18,7 @@ from agamotto.demo import (
     road_overlay,
     sample_pair,
 )
+from agamotto.flood import decode_flood_mask, flood_overlay, match_flood_masks
 
 DEFAULT_SELECTION = Path(__file__).resolve().parent / "artifacts" / "road-model-selection.json"
 
@@ -31,14 +32,33 @@ def get_predictor(report_path: Path, device: str):
 
 def show_preview(
     tile_name: str, image: np.ndarray, mask: np.ndarray, *, mask_caption: str = "Predicted mask",
+    water: np.ndarray | None = None,
 ) -> None:
     png = encode_mask_png(mask)
-    image_col, mask_col, overlay_col = st.columns(3)
+    if water is None:
+        image_col, mask_col, overlay_col = st.columns(3)
+    else:
+        image_col, mask_col, flood_col, overlay_col = st.columns(4)
+        flood_col.image(
+            BytesIO(encode_mask_png(water)), caption="Flood mask · white marks water",
+            width="stretch", output_format="PNG",
+        )
     image_col.image(image, caption="Aerial tile", width="stretch")
     mask_col.image(BytesIO(png), caption=mask_caption, width="stretch", output_format="PNG")
-    overlay_col.image(road_overlay(image, mask), caption="Overlay · cyan marks roads", width="stretch")
+    if water is None:
+        overlay_col.image(road_overlay(image, mask), caption="Overlay · cyan marks roads", width="stretch")
+        metric, download = st.columns([2, 1], vertical_alignment="center")
+    else:
+        overlay, usable_fraction = flood_overlay(image, mask, water)
+        overlay_col.image(overlay, caption="Flood overlay", width="stretch")
+        overlay_col.caption("Green = usable roads · Red = submerged roads")
+        metric, usable, download = st.columns([1, 1, 1], vertical_alignment="center")
+        usable.metric(
+            "Usable roads",
+            "N/A" if usable_fraction is None else f"{usable_fraction:.2%}",
+            help="Share of predicted road pixels outside the flood mask. N/A means no roads were predicted.",
+        )
 
-    metric, download = st.columns([2, 1], vertical_alignment="center")
     metric.metric("Road coverage", f"{mask.mean():.2%}")
     filename = mask_filename(tile_name)
     download.download_button(
@@ -78,10 +98,16 @@ def predict_uploads(tiles) -> None:
 
 
 def show_uploads() -> None:
-    tiles = st.file_uploader(
+    aerial_upload, flood_upload = st.columns(2)
+    tiles = aerial_upload.file_uploader(
         "Aerial tiles", type=["jpg", "jpeg", "png"], accept_multiple_files=True, max_upload_size=4,
         key="aerial_tiles", on_change=clear_results,
         help=f"Choose {TILE_SIZE} × {TILE_SIZE} RGB tiles with distinct filename stems.",
+    )
+    floods = flood_upload.file_uploader(
+        "Flood masks (optional)", type=["png"], accept_multiple_files=True, max_upload_size=4,
+        key="flood_masks",
+        help="White pixels mark water. Match the tile filename stem, for example tile_001_flood.png.",
     )
     if st.button("Extract roads", type="primary", disabled=not tiles):
         predict_uploads(tiles)
@@ -96,7 +122,20 @@ def show_uploads() -> None:
 
     index = st.selectbox("Tile to inspect", list(predictions), format_func=lambda i: tiles[i].name)
     tile = tiles[index]
-    show_preview(tile.name, decode_tile(tile.getvalue()), decode_reference_mask(predictions[index]))
+    water = None
+    if floods:
+        matches, warnings = match_flood_masks([tile.name for tile in tiles], [flood.name for flood in floods])
+        for warning in warnings:
+            st.warning(warning)
+        if index in matches:
+            flood = floods[matches[index]]
+            try:
+                water = decode_flood_mask(flood.getvalue())
+            except ValueError as exc:
+                st.error(f"{flood.name}: {exc}")
+        else:
+            st.caption("No flood mask matched this tile.")
+    show_preview(tile.name, decode_tile(tile.getvalue()), decode_reference_mask(predictions[index]), water=water)
 
     if len(predictions) > 1:
         archive = BytesIO()

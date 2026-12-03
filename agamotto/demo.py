@@ -11,6 +11,7 @@ from .data.catalog import MASK_THRESHOLD, TILE_SIZE
 
 def _decode(
     content: bytes, formats: set[str], modes: set[str], description: str,
+    *, convert_mode: str | None = None,
 ) -> np.ndarray:
     try:
         with Image.open(BytesIO(content)) as image:
@@ -20,7 +21,11 @@ def _decode(
                 raise ValueError(f"Expected {TILE_SIZE} × {TILE_SIZE} pixels.")
             if getattr(image, "n_frames", 1) != 1:
                 raise ValueError("Use a single-frame image.")
-            return np.array(image.convert("L") if image.mode == "1" else image)
+            if convert_mode is not None:
+                image = image.convert(convert_mode)
+            elif image.mode == "1":
+                image = image.convert("L")
+            return np.array(image)
     except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError("The file could not be decoded as an image.") from exc
 

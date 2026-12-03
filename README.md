@@ -191,3 +191,9 @@ With the local dataset, manifest, selection report, and frozen checkpoint in pla
 ```
 
 The evaluator writes per-tile and aggregate scores to `metrics.json` and an error-map sheet to `examples.png`. It records hashes for the local split manifest, selection report, and checkpoint. Keep these generated artifacts with the local dataset and model weights.
+
+## Rising Water twist
+
+In Streamlit, upload the aerial tile under **Aerial tiles** and its 512 × 512 PNG under **Flood masks (optional)**. White pixels mark water. In a batch, use matching stems such as `sample_1.jpg` and `sample_1_flood.png`, or `sample_1.jpg` and `sample_1.png`. A single tile and a single mask are paired automatically.
+
+Click **Extract roads** and select a tile. The flood mask appears beside the predicted road mask, with water shown in white. The overlay marks predicted usable roads in green and predicted submerged roads in red. **Usable roads** divides the number of predicted road pixels outside the flood mask by the total number of predicted road pixels. It shows `N/A` when the model predicts no roads. The normal road mask download still includes all predicted roads. You can change the flood mask to compare water levels without running road extraction again.
