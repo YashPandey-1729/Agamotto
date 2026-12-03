@@ -197,3 +197,16 @@ The evaluator writes per-tile and aggregate scores to `metrics.json` and an erro
 In Streamlit, upload the aerial tile under **Aerial tiles** and its 512 × 512 PNG under **Flood masks (optional)**. White pixels mark water. In a batch, use matching stems such as `sample_1.jpg` and `sample_1_flood.png`, or `sample_1.jpg` and `sample_1.png`. A single tile and a single mask are paired automatically.
 
 Click **Extract roads** and select a tile. The flood mask appears beside the predicted road mask, with water shown in white. The overlay marks predicted usable roads in green and predicted submerged roads in red. **Usable roads** divides the number of predicted road pixels outside the flood mask by the total number of predicted road pixels. It shows `N/A` when the model predicts no roads. The normal road mask download still includes all predicted roads. You can change the flood mask to compare water levels without running road extraction again.
+
+## Laptop inference benchmark
+
+Run the benchmark from the project root with the trained checkpoint, its selection report, and the matching dataset split available locally. If those files and the Python environment are in the sibling `Aga` checkout, run this from the benchmark worktree in PowerShell:
+
+```powershell
+$aga = (Resolve-Path ..\Aga).Path
+& (Join-Path $aga '.venv\Scripts\python.exe') -m agamotto.benchmark --device cpu --selection (Join-Path $aga 'artifacts\road-model-selection.json') --manifest (Join-Path $aga 'artifacts\data\split.json') --data-root (Join-Path $aga 'ML-M1_road_tiles') --output (Join-Path $aga 'artifacts\road-benchmark-cpu.json')
+```
+
+The default measures every validation tile once, after five warm-up calls. It reports model loading and image reading/decoding separately from warmed batch-size-one predictions. Prediction time includes normalization, model inference, thresholding, and returning the binary mask. The one-second target is met when every measured prediction finishes in under 1,000 ms. Streamlit upload, preview, and download times are outside this benchmark.
+
+Set `--threads` to record a specific CPU thread count, or use `--limit` and `--seed` for a reproducible subset. Choose a fresh `--output` file for repeat runs. The JSON includes individual timings and identifies the model, device, threshold, and dataset split used.
