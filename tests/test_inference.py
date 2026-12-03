@@ -73,11 +73,19 @@ class InferenceTest(unittest.TestCase):
         with patch("torch.hub.download_url_to_file", side_effect=AssertionError("No downloads")), \
              patch("agamotto.inference.torch.load", wraps=torch.load) as loader:
             predictor = self.load()
-            mask = predictor.predict(image)
+            with patch.object(self.model, "forward", wraps=self.model.forward) as forward:
+                probabilities = predictor.predict_probabilities(image)
+            forward.assert_called_once()
+            with patch.object(predictor, "predict_probabilities", return_value=probabilities) as predict_probabilities:
+                mask = predictor.predict(image)
+            predict_probabilities.assert_called_once()
         loader.assert_called_once_with(self.checkpoint_path, map_location="cpu", weights_only=True)
         self.assertEqual(predictor.architecture, "unet_mobilenet_v3_large")
         self.assertEqual(predictor.threshold, 0.25)
         self.assertEqual(predictor.epoch, 8)
+        self.assertEqual(probabilities.shape, (512, 512))
+        self.assertEqual(probabilities.dtype, np.float32)
+        np.testing.assert_allclose(probabilities, 0.3)
         self.assertEqual(mask.shape, (512, 512))
         self.assertEqual(mask.dtype, np.bool_)
         self.assertTrue(mask.all())  # Every probability is 0.3: saved 0.25, not training's 0.5.

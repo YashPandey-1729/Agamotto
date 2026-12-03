@@ -197,3 +197,25 @@ The evaluator writes per-tile and aggregate scores to `metrics.json` and an erro
 In Streamlit, upload the aerial tile under **Aerial tiles** and its 512 × 512 PNG under **Flood masks (optional)**. White pixels mark water. In a batch, use matching stems such as `sample_1.jpg` and `sample_1_flood.png`, or `sample_1.jpg` and `sample_1.png`. A single tile and a single mask are paired automatically.
 
 Click **Extract roads** and select a tile. The flood mask appears beside the predicted road mask, with water shown in white. The overlay marks predicted usable roads in green and predicted submerged roads in red. **Usable roads** divides the number of predicted road pixels outside the flood mask by the total number of predicted road pixels. It shows `N/A` when the model predicts no roads. The normal road mask download still includes all predicted roads. You can change the flood mask to compare water levels without running road extraction again.
+
+## Conservative gap repair
+
+Enable **Preview gap repair** after extracting roads. The app shows an additions-only mask and marks proposed links in orange on a separate overlay. The individual PNG and batch ZIP downloads contain the original predictions.
+
+The repair traces the direction of the predicted road ends and considers straight links between disconnected components up to 12 pixels apart. Both ends must point towards the gap with at most 1.5 pixels of sideways offset. At the selected road threshold of 0.25, every added pixel needs probability of at least 0.10 and the proposed segment needs a mean of at least 0.18. The repair skips ambiguous pairs, links that would touch an unrelated road component, and links that would create a cycle. A supplied matching flood mask blocks any segment that crosses water or comes within one pixel of it. If any flood masks are uploaded, a tile needs a valid matching mask to preview repairs.
+
+Run the comparison on the validation split with the same model selection report as the app:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
+.\.venv\Scripts\python.exe -m agamotto.evaluate_repair --output artifacts/gap-repair-validation
+```
+
+Use a fresh output folder for repeat runs. On 85 validation tiles with the frozen MobileNetV3-Large checkpoint at threshold 0.25, the repair proposed **71 links across 39 tiles**. Local labels confirmed **36 restored routes** and **0 false connections**, with **35 unverified**. A restored route needs a new predicted connection, a labeled route within a two-pixel corridor, and at least 75% of added pixels within one pixel of a road label. A false connection has endpoints anchored to different labeled roads with no labeled route through that corridor. The validation set contains road labels. The water veto was checked with controlled flood masks.
+
+| Validation mask | Mean road IoU | Mean road F1 |
+|---|---:|---:|
+| Original | 48.9753% | 64.2359% |
+| With proposed links | 48.9800% | 64.2418% |
+
+The local report includes per-tile scores, route classifications, and example coordinates. IoU and F1 changed little because the proposed links add few pixels.

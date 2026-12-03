@@ -5,6 +5,7 @@ from collections import Counter
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
+from zlib import compress, decompress
 
 import numpy as np
 import streamlit as st
@@ -69,6 +70,7 @@ def show_preview(
 
 def clear_results() -> None:
     st.session_state.pop("predictions", None)
+    st.session_state.pop("gap_repair_inputs", None)
 
 
 def predict_uploads(tiles) -> None:
@@ -82,19 +84,53 @@ def predict_uploads(tiles) -> None:
         return
 
     stems = Counter(mask_filename(tile.name).casefold() for tile in tiles)
-    predictions, errors = {}, []
+    predictions, probability_maps, errors = {}, {}, []
     progress = st.progress(0, text="Extracting roads…")
     for index, tile in enumerate(tiles):
         try:
             if stems[mask_filename(tile.name).casefold()] > 1:
                 raise ValueError("Use distinct filename stems so each mask has a unique filename.")
             image = decode_tile(tile.getvalue())
-            predictions[index] = encode_mask_png(predictor.predict(image))
+            probabilities = predictor.predict_probabilities(image)
+            predictions[index] = encode_mask_png(probabilities >= predictor.threshold)
+            probability_maps[index] = compress(probabilities.tobytes(), level=1)
         except (ValueError, RuntimeError) as exc:
             errors.append((tile.name, str(exc)))
         progress.progress((index + 1) / len(tiles), text="Extracting roads…")
     progress.empty()
+    st.session_state.gap_repair_inputs = (probability_maps, predictor.threshold)
     st.session_state.predictions = (predictions, errors)
+
+
+def show_gap_repairs(
+    image: np.ndarray, mask: np.ndarray, compressed_probabilities: bytes, threshold: float,
+    *, water: np.ndarray | None, has_uploaded_flood_masks: bool,
+) -> None:
+    if has_uploaded_flood_masks and water is None:
+        st.info("Gap repair requires a valid matching flood mask for this tile.")
+        return
+    if water is None:
+        st.caption("Upload a flood mask to check proposed connections for water.")
+
+    try:
+        from agamotto.repair import repair_gaps
+    except ImportError:
+        st.error("Install the app dependencies to preview gap repair.")
+        return
+
+    probabilities = np.frombuffer(decompress(compressed_probabilities), dtype=np.float32).reshape(mask.shape)
+    result = repair_gaps(mask, probabilities, water=water, threshold=threshold)
+    if not result.bridges:
+        st.caption("No supported gaps found.")
+        return
+
+    overlay = road_overlay(image, mask)
+    overlay[result.added] = (255, 176, 52)
+    segments, preview = st.columns(2)
+    segments.image(BytesIO(encode_mask_png(result.added)), caption="Proposed connections only", width="stretch")
+    preview.image(overlay, caption="Cyan marks predicted roads · Orange marks proposed connections", width="stretch")
+    count = len(result.bridges)
+    st.caption(f"{count} proposed {'connection' if count == 1 else 'connections'}")
 
 
 def show_uploads() -> None:
@@ -135,7 +171,17 @@ def show_uploads() -> None:
                 st.error(f"{flood.name}: {exc}")
         else:
             st.caption("No flood mask matched this tile.")
-    show_preview(tile.name, decode_tile(tile.getvalue()), decode_reference_mask(predictions[index]), water=water)
+    image = decode_tile(tile.getvalue())
+    original = decode_reference_mask(predictions[index])
+    show_preview(tile.name, image, original, water=water)
+    if "gap_repair_inputs" in st.session_state and st.checkbox(
+        "Preview gap repair", help="Show proposed road connections in a separate preview.",
+    ):
+        probability_maps, threshold = st.session_state.gap_repair_inputs
+        show_gap_repairs(
+            image, original, probability_maps[index], threshold,
+            water=water, has_uploaded_flood_masks=bool(floods),
+        )
 
     if len(predictions) > 1:
         archive = BytesIO()
