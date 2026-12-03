@@ -173,3 +173,21 @@ If the Phase 3 run directories are available, use the selection command above to
 Use fresh output paths when repeating a run. The selector records paths relative to the report when the checkpoint is inside the report's directory tree, so moving both together preserves the link.
 
 The Phase 4 local run reproduced MobileNetV3-Large on the existing split because the original Phase 3 weights were unavailable in this checkout. The selector compared eight checkpoints at thresholds from 0.05 to 0.95 on the 85 validation tiles. It selected epoch 8 at threshold **0.45**, with **48.99% mean road IoU** and **64.23% mean road F1**. Use this run's selection report with its own weights. The run used 680 training tiles and took about 4 minutes 18 seconds including validation and checkpoint writes on an RTX 4060 Laptop GPU.
+
+## Phase 5 holdout evaluation and rehearsal
+
+Phase 5 used the local Phase 3 MobileNetV3-Large checkpoint from epoch 8 with its frozen threshold of **0.25**. The Phase 4 run described above has its own checkpoint and threshold. The evaluator uses the same CPU inference path as the offline app and checks that the split manifest matches the selection report.
+
+| Local holdout tiles | Mean road IoU | Mean road F1 |
+|---:|---:|---:|
+| 85 | **50.64%** | **66.03%** |
+
+Scores give each tile equal weight. The visual review found missed faint roads and extra predictions relative to the labels in a dense urban tile. The offline browser rehearsal verified single JPG and batch JPG/PNG uploads, coverage and overlays, same-stem PNG downloads, and ZIP export. Every downloaded mask was 512 × 512 grayscale with values `0` and `255` and matched direct CPU inference pixel for pixel. The batch also handled an invalid-size tile alongside valid inputs. All 23 automated tests passed.
+
+With the local dataset, manifest, selection report, and frozen checkpoint in place, run the evaluator from the project root in PowerShell. Use a fresh output path for repeat runs.
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.evaluate_holdout --source-revision (git rev-parse HEAD) --output artifacts/phase5/holdout-run
+```
+
+The evaluator writes per-tile and aggregate scores to `metrics.json` and an error-map sheet to `examples.png`. It records hashes for the local split manifest, selection report, and checkpoint. Keep these generated artifacts with the local dataset and model weights.
