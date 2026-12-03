@@ -48,10 +48,13 @@ class RoadPredictor:
         """Return the original 512 x 512 boolean road mask at the checkpoint's threshold."""
         return self.predict_probabilities(image) >= self.threshold
 
+    def predict_image_probabilities(self, image: np.ndarray, *, overlap: int = DEFAULT_OVERLAP) -> np.ndarray:
+        """Average overlapping road probabilities at the input dimensions."""
+        return stitch_probabilities(image, self.predict_probabilities, overlap=overlap)
+
     def predict_image(self, image: np.ndarray, *, overlap: int = DEFAULT_OVERLAP) -> np.ndarray:
         """Average overlapping predictions, then threshold once at the input dimensions."""
-        probabilities = stitch_probabilities(image, self.predict_probabilities, overlap=overlap)
-        return probabilities >= self.threshold
+        return self.predict_image_probabilities(image, overlap=overlap) >= self.threshold
 
 
 def _load_report(path: Path) -> dict:

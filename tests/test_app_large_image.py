@@ -39,7 +39,7 @@ class NativeSizeDecoderTest(unittest.TestCase):
 
 
 class NativeSizeAppTest(unittest.TestCase):
-    def test_upload_keeps_native_png_zip_route_and_flood_dimensions(self):
+    def test_upload_keeps_native_png_zip_route_flood_and_repair_dimensions(self):
         try:
             import torch
             import streamlit as st
@@ -48,15 +48,19 @@ class NativeSizeAppTest(unittest.TestCase):
         except ImportError as exc:
             self.skipTest(f"Install requirements-demo.txt for the app integration test ({exc})")
 
+        st.cache_resource.clear()
+        self.addCleanup(st.cache_resource.clear)
         width, height = 769, 517
 
-        def predict_image(image):
-            mask = np.zeros(image.shape[:2], dtype=bool)
-            mask[mask.shape[0] // 2, :] = True
-            return mask
+        def predict_image_probabilities(image):
+            scores = np.full(image.shape[:2], 0.01, dtype=np.float32)
+            middle = scores.shape[0] // 2
+            scores[middle, :] = 0.9
+            scores[middle, 254:260] = 0.22
+            return scores
 
-        predictor = Mock()
-        predictor.predict_image.side_effect = predict_image
+        predictor = Mock(threshold=0.25)
+        predictor.predict_image_probabilities.side_effect = predict_image_probabilities
         app_path = Path(__file__).resolve().parents[1] / "app.py"
         with (
             patch("agamotto.inference.load_predictor", return_value=predictor),
@@ -93,6 +97,11 @@ class NativeSizeAppTest(unittest.TestCase):
                 with Image.open(BytesIO(batch.read("tile.png"))) as png:
                     self.assertEqual(png.size, (512, 512))
 
+            app.checkbox[0].check().run()
+            self.assertFalse(app.exception)
+            self.assertIn("1 proposed connection", [caption.value for caption in app.caption])
+            self.assertEqual(download.call_args.args[2], outputs["odd.png"])
+
             route_planner.reset_mock()
             mismatched = encode_mask_png(np.zeros((512, 512), dtype=bool))
             app.get("file_uploader")[1].set_value([("odd_flood.png", mismatched, "image/png")])
@@ -102,14 +111,16 @@ class NativeSizeAppTest(unittest.TestCase):
             route_planner.assert_not_called()
 
             matching = np.zeros((height, width), dtype=bool)
-            matching[:, 10] = True
+            matching[:, 257] = True
             app.get("file_uploader")[1].set_value([("odd_flood.png", encode_mask_png(matching), "image/png")])
             app.run()
             self.assertFalse(app.exception)
             np.testing.assert_array_equal(route_planner.call_args.args[2], matching)
+            self.assertIn("No supported gaps found.", [caption.value for caption in app.caption])
 
         expected_shapes = [(height, width, 3), (512, 512, 3)]
-        self.assertEqual([call.args[0].shape for call in predictor.predict_image.call_args_list], expected_shapes)
+        calls = predictor.predict_image_probabilities.call_args_list
+        self.assertEqual([call.args[0].shape for call in calls], expected_shapes)
 
     def test_route_thumbnail_maps_browser_clicks_to_the_full_image(self):
         try:
