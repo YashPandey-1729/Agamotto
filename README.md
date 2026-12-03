@@ -1,6 +1,6 @@
 # Agamotto
 
-Agamotto extracts roads from 512 × 512 aerial image tiles. Phase 1 prepares the labeled tiles; Phase 2 verifies the segmentation training pipeline on a small training subset.
+Agamotto extracts roads from 512 × 512 aerial image tiles. Phase 1 prepares the labeled tiles, Phase 2 verifies the model on a small training subset, and Phase 3 trains the full baseline and prototypes the results interface.
 
 ## Prepare the data
 
@@ -96,3 +96,41 @@ Built from Phase 1 commit `fd30a1a`. The supplied 850 pairs produced 680 trainin
 | Mean road F1 | 0.00% | 92.10% |
 
 All eight comparison sheets were visually inspected. Predictions follow the road networks and align with the labels; remaining errors include small gaps, thin branches, and road-width differences. Per-tile IoU ranges from 75.31% to 90.95%. The saved checkpoint also reloads on CPU with downloads blocked and reproduces the aggregate scores to within 0.00001. All eight saved prediction PNGs are 512 × 512 grayscale images containing only 0 and 255. Nine data/model tests pass in the CUDA training environment. No validation or holdout metrics were used for this memorization check. Full records and imagery remain in the ignored local `artifacts/phase2/` directory.
+
+## Phase 3 baseline training
+
+With the training environment and Phase 1 manifest ready, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m agamotto.train --device auto
+```
+
+The trainer fine-tunes the ImageNet-initialized U-Net using the full training split at 512 × 512, with paired rotation and flip augmentation. It runs validation after each epoch and reports tile-averaged road IoU and F1 at a fixed probability threshold of 0.5. The holdout remains reserved for final evaluation.
+
+The defaults are ten epochs, batch size two, two data-loader workers, seed 42, and AdamW at learning rate 0.0003. CUDA runs use mixed precision. Use `--workers 0` for single-process data loading and a fresh `--output` directory for each run.
+
+| Local artifact under `artifacts/phase3/` | Contents |
+|---|---|
+| `config.json` | Run settings, versions, normalization, and manifest hash |
+| `checkpoints/epoch_*.pt` | Model weights and validation metrics for each epoch |
+| `best.pt` | Checkpoint with the highest validation road IoU at 0.5 |
+| `history.json`, `summary.json` | Per-epoch losses and scores, best epoch, and elapsed time |
+
+### Verified Phase 3 run (2026-12-03)
+
+The RTX 3050 laptop run trained for 10 epochs on 680 tiles and scored all 85 validation tiles after each epoch. It used batch size four, two workers, and CUDA mixed precision. Training and validation took about 19 minutes.
+
+| Checkpoint | Validation loss | Mean road IoU | Mean road F1 |
+|---|---:|---:|---:|
+| Epoch 1 | 1.2466 | 32.56% | 48.03% |
+| Epoch 8 (highest IoU at 0.5) | 0.7033 | 46.34% | 61.84% |
+| Epoch 10 | 0.6163 | 43.60% | 58.67% |
+
+## Phase 3 Streamlit preview
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+```
+
+Start with the built-in synthetic example or upload 512 × 512 RGB tiles and same-stem grayscale PNG reference masks. Select a tile to view the original, binary reference mask, overlay, road coverage, and PNG download. For example, the downloaded mask for `tile_0001.jpg` is named `tile_0001.png`. Phase 4 will connect the trained model to this interface.
