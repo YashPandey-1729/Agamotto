@@ -19,6 +19,7 @@ from agamotto.demo import (
     sample_pair,
 )
 from agamotto.flood import decode_flood_mask, flood_overlay, match_flood_masks
+from agamotto.route_view import show_route_planner
 
 DEFAULT_SELECTION = Path(__file__).resolve().parent / "artifacts" / "road-model-selection.json"
 
@@ -69,6 +70,10 @@ def show_preview(
 
 def clear_results() -> None:
     st.session_state.pop("predictions", None)
+    st.session_state["route-upload-version"] = st.session_state.get("route-upload-version", 0) + 1
+    for key in list(st.session_state):
+        if key.startswith("route-state:upload:"):
+            del st.session_state[key]
 
 
 def predict_uploads(tiles) -> None:
@@ -123,6 +128,7 @@ def show_uploads() -> None:
     index = st.selectbox("Tile to inspect", list(predictions), format_func=lambda i: tiles[i].name)
     tile = tiles[index]
     water = None
+    invalid_flood = False
     if floods:
         matches, warnings = match_flood_masks([tile.name for tile in tiles], [flood.name for flood in floods])
         for warning in warnings:
@@ -132,10 +138,15 @@ def show_uploads() -> None:
             try:
                 water = decode_flood_mask(flood.getvalue())
             except ValueError as exc:
+                invalid_flood = True
                 st.error(f"{flood.name}: {exc}")
         else:
             st.caption("No flood mask matched this tile.")
-    show_preview(tile.name, decode_tile(tile.getvalue()), decode_reference_mask(predictions[index]), water=water)
+    image, roads = decode_tile(tile.getvalue()), decode_reference_mask(predictions[index])
+    show_preview(tile.name, image, roads, water=water)
+    if not invalid_flood:
+        version = st.session_state.get("route-upload-version", 0)
+        show_route_planner(image, roads, water, key=f"upload:{version}:{index}")
 
     if len(predictions) > 1:
         archive = BytesIO()
@@ -183,7 +194,9 @@ def main() -> None:
     source = st.radio("Tile source", ["Upload tiles", "Built-in sample"], horizontal=True)
     if source == "Built-in sample":
         st.caption("Synthetic aerial tile with an aligned reference mask.")
-        show_preview("sample.jpg", *sample_pair(), mask_caption="Binary reference mask")
+        image, roads = sample_pair()
+        show_preview("sample.jpg", image, roads, mask_caption="Binary reference mask")
+        show_route_planner(image, roads, None, key="sample")
     else:
         show_uploads()
 

@@ -197,3 +197,9 @@ The evaluator writes per-tile and aggregate scores to `metrics.json` and an erro
 In Streamlit, upload the aerial tile under **Aerial tiles** and its 512 × 512 PNG under **Flood masks (optional)**. White pixels mark water. In a batch, use matching stems such as `sample_1.jpg` and `sample_1_flood.png`, or `sample_1.jpg` and `sample_1.png`. A single tile and a single mask are paired automatically.
 
 Click **Extract roads** and select a tile. The flood mask appears beside the predicted road mask, with water shown in white. The overlay marks predicted usable roads in green and predicted submerged roads in red. **Usable roads** divides the number of predicted road pixels outside the flood mask by the total number of predicted road pixels. It shows `N/A` when the model predicts no roads. The normal road mask download still includes all predicted roads. You can change the flood mask to compare water levels without running road extraction again.
+
+## Road routing
+
+Install the packages in `requirements-demo.txt` and restart Streamlit if needed. Enable **Plan a route** under the result, then click near a road to set the start and destination. The planner uses the shortest path along predicted road centerlines and marks the points it snapped to. Route length is measured in pixels.
+
+Adding or replacing a flood mask recalculates the route with the same selected endpoints and flooded pixels excluded. If a point is flooded or the dry roads no longer connect, the planner explains why it could not find a route. **Clear route points** starts over. You can try routing without model weights using **Built-in sample**.
