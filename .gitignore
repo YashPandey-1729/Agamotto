@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+
+# Project Agamotto data and generated local artifacts
+/ML-M1_road_tiles/
+/ML-M1_Data_README.pdf
+/artifacts/
